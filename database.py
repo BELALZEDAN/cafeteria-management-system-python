@@ -297,8 +297,32 @@ def initialize_database():
                 period_start TEXT,
                 period_end TEXT,
                 payment_date TEXT DEFAULT (datetime('now', 'localtime')),
+                payment_type TEXT DEFAULT 'full',
                 notes TEXT DEFAULT '',
                 recorded_by INTEGER,
+                FOREIGN KEY (employee_id) REFERENCES employees(id),
+                FOREIGN KEY (recorded_by) REFERENCES users(id)
+            )
+        """)
+
+        # Migration: add payment_type column if missing
+        try:
+            cursor.execute("SELECT payment_type FROM salary_payments LIMIT 1")
+        except sqlite3.OperationalError:
+            cursor.execute("ALTER TABLE salary_payments ADD COLUMN payment_type TEXT DEFAULT 'full'")
+
+        # ====== Employee Advances ======
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS employee_advances (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL,
+                amount REAL NOT NULL,
+                advance_date TEXT DEFAULT (datetime('now', 'localtime')),
+                is_deducted INTEGER DEFAULT 0,
+                deducted_from_payment_id INTEGER DEFAULT NULL,
+                notes TEXT DEFAULT '',
+                recorded_by INTEGER,
+                created_at TEXT DEFAULT (datetime('now', 'localtime')),
                 FOREIGN KEY (employee_id) REFERENCES employees(id),
                 FOREIGN KEY (recorded_by) REFERENCES users(id)
             )
@@ -364,6 +388,55 @@ def initialize_database():
                 FOREIGN KEY (recorded_by) REFERENCES users(id)
             )
         """)
+
+        # ====== Hospitality Orders ======
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS hospitality_orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                table_id INTEGER,
+                order_type TEXT DEFAULT 'paid' CHECK(order_type IN ('complimentary', 'paid')),
+                note TEXT NOT NULL DEFAULT '',
+                total_cost REAL DEFAULT 0,
+                recorded_by INTEGER,
+                created_at TEXT DEFAULT (datetime('now', 'localtime')),
+                FOREIGN KEY (table_id) REFERENCES tables_info(id),
+                FOREIGN KEY (recorded_by) REFERENCES users(id)
+            )
+        """)
+
+        # ====== Hospitality Order Items ======
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS hospitality_order_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                hospitality_order_id INTEGER NOT NULL,
+                menu_item_id INTEGER NOT NULL,
+                quantity INTEGER NOT NULL DEFAULT 1,
+                unit_price REAL NOT NULL,
+                subtotal REAL NOT NULL,
+                FOREIGN KEY (hospitality_order_id) REFERENCES hospitality_orders(id) ON DELETE CASCADE,
+                FOREIGN KEY (menu_item_id) REFERENCES menu(id)
+            )
+        """)
+
+        # ====== Performance Indexes ======
+        indexes = [
+            "CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status)",
+            "CREATE INDEX IF NOT EXISTS idx_orders_status_created ON orders(status, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id)",
+            "CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status)",
+            "CREATE INDEX IF NOT EXISTS idx_invoices_due_date ON invoices(due_date)",
+            "CREATE INDEX IF NOT EXISTS idx_salary_payments_date ON salary_payments(payment_date)",
+            "CREATE INDEX IF NOT EXISTS idx_salary_payments_emp ON salary_payments(employee_id)",
+            "CREATE INDEX IF NOT EXISTS idx_employee_advances_emp ON employee_advances(employee_id)",
+            "CREATE INDEX IF NOT EXISTS idx_employee_advances_deducted ON employee_advances(is_deducted)",
+            "CREATE INDEX IF NOT EXISTS idx_hospitality_orders_created ON hospitality_orders(created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_maintenance_tickets_status ON maintenance_tickets(status)",
+            "CREATE INDEX IF NOT EXISTS idx_guest_meals_date ON guest_meals(meal_date)",
+            "CREATE INDEX IF NOT EXISTS idx_worker_meal_log_date ON worker_meal_log(meal_date)",
+        ]
+        for idx_sql in indexes:
+            cursor.execute(idx_sql)
 
         # Seed initial data
         _seed_data(conn)
