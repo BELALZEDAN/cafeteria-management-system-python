@@ -315,7 +315,11 @@ class MenuPanel:
             if item["category_id"] in cat_names:
                 cat_combo.set(cat_names[item["category_id"]])
 
+        save_btn = create_styled_button(form, t("save"), lambda: None, color="success", width=18)
+        save_btn.pack(pady=15)
+
         def save():
+            save_btn.config(state="disabled")
             name = name_entry.get().strip()
             name_en = name_en_entry.get().strip()
             price_text = price_entry.get().strip()
@@ -323,11 +327,13 @@ class MenuPanel:
 
             valid, msg = validate_not_empty(name=name, price=price_text, category=cat_name)
             if not valid:
+                save_btn.config(state="normal")
                 show_error(t("error"), t(msg))
                 return
 
             valid, result = validate_price(price_text)
             if not valid:
+                save_btn.config(state="normal")
                 show_error(t("error"), t(result))
                 return
             price = result
@@ -358,7 +364,7 @@ class MenuPanel:
             dialog.destroy()
             self._show_category(self.current_category)
 
-        create_styled_button(form, t("save"), save, color="success", width=18).pack(pady=15)
+        save_btn.config(command=save)
 
     def _delete_item(self):
         if not self.selected_item_id:
