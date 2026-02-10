@@ -197,7 +197,11 @@ class MaintenanceView:
         cost_entry.pack(fill="x", pady=4, ipady=4)
         cost_entry.insert(0, "0")
 
+        save_btn = create_styled_button(form, t("save"), lambda: None, color="success", width=18)
+        save_btn.pack(pady=10)
+
         def save():
+            save_btn.config(state="disabled")
             title = title_entry.get().strip()
             description = desc_text.get("1.0", tk.END).strip()
             cost_text = cost_entry.get().strip()
@@ -205,6 +209,7 @@ class MaintenanceView:
 
             valid, msg = validate_not_empty(title=title)
             if not valid:
+                save_btn.config(state="normal")
                 show_error(t("error"), t(msg))
                 return
 
@@ -212,6 +217,7 @@ class MaintenanceView:
             if cost_text:
                 valid, result = validate_currency(cost_text)
                 if not valid:
+                    save_btn.config(state="normal")
                     show_error(t("error"), t(result))
                     return
                 cost = result
@@ -231,7 +237,7 @@ class MaintenanceView:
             dialog.destroy()
             self.refresh()
 
-        create_styled_button(form, t("save"), save, color="success", width=18).pack(pady=10)
+        save_btn.config(command=save)
 
     def _show_update_status_dialog(self):
         selected = self.tree.selection()
@@ -278,7 +284,11 @@ class MaintenanceView:
         cost_entry.pack(fill="x", pady=4, ipady=4)
         cost_entry.insert(0, str(ticket["cost"]))
 
+        save_btn = create_styled_button(form, t("save"), lambda: None, color="success", width=18)
+        save_btn.pack(pady=10)
+
         def save():
+            save_btn.config(state="disabled")
             status_display = status_var.get()
             cost_text = cost_entry.get().strip()
 
@@ -292,13 +302,12 @@ class MaintenanceView:
             if cost_text:
                 valid, result = validate_currency(cost_text)
                 if not valid:
+                    save_btn.config(state="normal")
                     show_error(t("error"), t(result))
                     return
                 cost = result
 
-            resolved_at = None
             if status_key in ("resolved", "closed") and not ticket["resolved_at"]:
-                resolved_at = "datetime('now', 'localtime')"
                 execute_query(
                     "UPDATE maintenance_tickets SET status=?, cost=?, resolved_at=datetime('now','localtime') WHERE id=?",
                     (status_key, cost, int(ticket_id)))
@@ -311,4 +320,4 @@ class MaintenanceView:
             dialog.destroy()
             self.refresh()
 
-        create_styled_button(form, t("save"), save, color="success", width=18).pack(pady=10)
+        save_btn.config(command=save)
