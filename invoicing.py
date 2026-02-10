@@ -221,7 +221,11 @@ class InvoicingView:
         notes_entry = tk.Entry(form, font=FONTS["body"], bg=COLORS["bg_input"], relief="solid", bd=1)
         notes_entry.pack(fill="x", pady=4, ipady=4)
 
+        save_btn = create_styled_button(form, t("save"), lambda: None, color="success", width=18)
+        save_btn.pack(pady=10)
+
         def save():
+            save_btn.config(state="disabled")
             trader = trader_entry.get().strip()
             category = cat_entry.get().strip()
             due_date = due_entry.get().strip()
@@ -229,12 +233,14 @@ class InvoicingView:
 
             valid, msg = validate_not_empty(trader=trader)
             if not valid:
+                save_btn.config(state="normal")
                 show_error(t("error"), t(msg))
                 return
 
             if due_date:
                 valid, result = validate_date(due_date)
                 if not valid:
+                    save_btn.config(state="normal")
                     show_error(t("error"), t(result))
                     return
 
@@ -249,6 +255,7 @@ class InvoicingView:
                     q = float(qty_e.get() or "1")
                     c = float(cost_e.get() or "0")
                 except ValueError:
+                    save_btn.config(state="normal")
                     show_error(t("error"), t("currency_invalid"))
                     return
                 sub = q * c
@@ -256,6 +263,7 @@ class InvoicingView:
                 total += sub
 
             if not items:
+                save_btn.config(state="normal")
                 show_error(t("error"), t("fill_all_fields"))
                 return
 
@@ -278,9 +286,10 @@ class InvoicingView:
                 dialog.destroy()
                 self.refresh()
             except Exception as e:
+                save_btn.config(state="normal")
                 show_error(t("error"), str(e))
 
-        create_styled_button(form, t("save"), save, color="success", width=18).pack(pady=10)
+        save_btn.config(command=save)
 
     def _show_payment_dialog(self):
         selected = self.tree.selection()
@@ -321,9 +330,14 @@ class InvoicingView:
         notes_entry = tk.Entry(form, font=FONTS["body"], bg=COLORS["bg_input"], relief="solid", bd=1)
         notes_entry.pack(fill="x", pady=4, ipady=4)
 
+        record_btn = create_styled_button(form, t("save"), lambda: None, color="success", width=18)
+        record_btn.pack(pady=10)
+
         def record():
+            record_btn.config(state="disabled")
             valid, amount = validate_currency(amount_entry.get())
             if not valid or amount <= 0:
+                record_btn.config(state="normal")
                 show_error(t("error"), t("currency_invalid"))
                 return
 
@@ -331,7 +345,7 @@ class InvoicingView:
             self._record_payment(int(inv_id), amount, notes)
             dialog.destroy()
 
-        create_styled_button(form, t("save"), record, color="success", width=18).pack(pady=10)
+        record_btn.config(command=record)
 
     def _record_payment(self, invoice_id, amount, notes):
         try:
