@@ -1,17 +1,12 @@
 """
 ==============================================
-  Tables Management - Interactive Table Map
+  Tables Management - Bilingual Interactive Map
 ==============================================
-ARCHITECTURE CHANGES:
-- Visual table map with clear color-coded states
-- Hover effects and selected-table highlighting
-- Responsive 5-column grid with proper spacing
-- Mouse wheel scrolling support
-- Order number badge on occupied tables
 """
 
 import tkinter as tk
 from database import execute_query
+from i18n import t
 from ui_utils import COLORS, FONTS, create_scrollable_frame
 
 
@@ -52,7 +47,6 @@ class TablesPanel:
             is_selected = (table["id"] == self.selected_table_id)
             is_occupied = (table["status"] == "occupied")
 
-            # Determine colors based on state
             if is_selected:
                 bg = COLORS["table_selected"]
                 border_color = COLORS["info"]
@@ -63,7 +57,6 @@ class TablesPanel:
                 bg = COLORS["table_available"]
                 border_color = COLORS["success"]
 
-            # Table card frame
             card = tk.Frame(
                 self.grid_frame, bg=bg,
                 highlightbackground=border_color, highlightthickness=2,
@@ -71,19 +64,17 @@ class TablesPanel:
             )
             card.grid(row=row, column=col, padx=5, pady=5, sticky="nsew")
 
-            # Table number
             num_label = tk.Label(
                 card, text=f"{table['table_number']}",
                 font=FONTS["table_num"], bg=bg, fg=COLORS["text_light"]
             )
             num_label.pack(padx=10, pady=(10, 2))
 
-            # Status text with icon
             if is_occupied:
                 order_id = table["current_order_id"] or ""
-                status_text = f"مشغولة #{order_id}"
+                status_text = f"{t('table_occupied')} #{order_id}"
             else:
-                status_text = "فارغة"
+                status_text = t("table_empty")
 
             status_label = tk.Label(
                 card, text=status_text,
@@ -91,7 +82,6 @@ class TablesPanel:
             )
             status_label.pack(padx=10, pady=(0, 8))
 
-            # Hover effects
             hover_bg = COLORS["table_selected"] if not is_selected else bg
             for widget in [card, num_label, status_label]:
                 widget.bind("<Enter>", lambda e, c=card, nl=num_label, sl=status_label, hb=hover_bg: (
@@ -101,19 +91,16 @@ class TablesPanel:
                     c.config(bg=ob), nl.config(bg=ob), sl.config(bg=ob)
                 ))
 
-            # Click handler
             table_id = table["id"]
             for widget in [card, num_label, status_label]:
                 widget.bind("<Button-1>", lambda e, tid=table_id: self._on_click(tid))
 
             self.table_widgets[table_id] = card
 
-        # Even column widths
         for c in range(columns):
             self.grid_frame.columnconfigure(c, weight=1)
 
     def _on_click(self, table_id):
-        """Handle table click - select and notify parent."""
         self.selected_table_id = table_id
         self.on_table_click(table_id)
         self.refresh()
@@ -139,6 +126,5 @@ class TablesPanel:
         self.refresh()
 
     def clear_selection(self):
-        """Clear the selected table highlight."""
         self.selected_table_id = None
         self.refresh()
