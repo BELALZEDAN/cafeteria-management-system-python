@@ -257,19 +257,23 @@ def create_label_entry(parent, label_text, show=None, width=30, bg=None):
 
 def create_stat_card(parent, title, value, color, icon=""):
     """
-    Create a modern stat card with colored top border.
-    Returns the card frame (with .value_label attribute for updating).
+    Create a modern stat card with colored top border and subtle shadow.
+    Returns the wrapper frame (with .value_label attribute for updating).
     """
-    card = tk.Frame(parent, bg=COLORS["bg_card"], relief="flat", bd=0,
+    # Shadow wrapper for elevation effect
+    wrapper = tk.Frame(parent, bg=COLORS["border_light"])
+
+    card = tk.Frame(wrapper, bg=COLORS["bg_card"], relief="flat", bd=0,
                     highlightbackground=COLORS["border_light"], highlightthickness=1)
+    card.pack(fill="both", expand=True, padx=(0, 2), pady=(0, 2))
 
     # Colored accent bar at top
-    accent_bar = tk.Frame(card, bg=color, height=4)
+    accent_bar = tk.Frame(card, bg=color, height=5)
     accent_bar.pack(fill="x", side="top")
 
     # Content area
     content = tk.Frame(card, bg=COLORS["bg_card"])
-    content.pack(fill="both", expand=True, padx=12, pady=8)
+    content.pack(fill="both", expand=True, padx=16, pady=12)
 
     # Title
     title_text = f"{icon} {title}" if icon else title
@@ -285,8 +289,8 @@ def create_stat_card(parent, title, value, color, icon=""):
     )
     value_label.pack(fill="x", pady=(2, 0))
 
-    card.value_label = value_label
-    return card
+    wrapper.value_label = value_label
+    return wrapper
 
 
 def create_section_header(parent, title, bg=None):
