@@ -183,9 +183,15 @@ class InventoryView:
         qty_entry.pack(pady=8, ipady=4)
         qty_entry.focus()
 
+        save_btn = create_styled_button(form, t("save"), lambda: None,
+                             color="success", width=15)
+        save_btn.pack(pady=5)
+
         def save_qty():
+            save_btn.config(state="disabled")
             valid, result = validate_quantity(qty_entry.get())
             if not valid:
+                save_btn.config(state="normal")
                 show_error(t("error"), t(result))
                 return
 
@@ -197,8 +203,7 @@ class InventoryView:
             dialog.destroy()
             self._refresh()
 
-        create_styled_button(form, t("save"), save_qty,
-                             color="success", width=15).pack(pady=5)
+        save_btn.config(command=save_qty)
         qty_entry.bind("<Return>", lambda e: save_qty())
 
     def _toggle_low_stock(self):
