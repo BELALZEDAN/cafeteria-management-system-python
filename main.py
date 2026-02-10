@@ -1,34 +1,18 @@
 """
 ==============================================
-  Main Application - Sidebar Navigation Layout
+  Main Application - Bilingual ERP Navigation
 ==============================================
 ARCHITECTURE CHANGES:
-- Sidebar-based navigation replacing top bar tools
-- Views switch in a main content area (dashboard, POS, inventory, reports, users)
-- Dashboard is the default landing view after login
-- All views are inline (no popup windows for major features)
-- Clean separation: sidebar handles nav, content area handles views
-- TTK theme initialized at startup for consistent modern look
-
-LAYOUT:
-┌──────────┬──────────────────────────────────────┐
-│ SIDEBAR  │     MAIN CONTENT AREA                │
-│          │                                      │
-│ [Logo]   │  Switches between:                   │
-│          │  1. Dashboard (default)              │
-│ Dashboard│  2. POS (tables | order | menu)      │
-│ POS      │  3. Inventory management             │
-│ Inventory│  4. Reports & analytics              │
-│ Reports  │  5. User management (admin only)     │
-│ Users    │                                      │
-│          │                                      │
-│ [User]   │                                      │
-│ [Logout] │                                      │
-└──────────┴──────────────────────────────────────┘
+- Sidebar-based navigation with language toggle
+- 9 views: Dashboard, POS, Inventory, Reports, Users + 4 ERP modules
+- ERP modules (Invoicing, Payroll, Maintenance, Hospitality) are admin-only
+- All strings via i18n t() calls
+- Language toggle rebuilds entire UI while preserving login state
 """
 
 import tkinter as tk
 from database import initialize_database, execute_query, hash_password
+from i18n import t, toggle_lang, get_lang
 from login import LoginWindow
 from dashboard import DashboardView
 from tables import TablesPanel
@@ -36,6 +20,10 @@ from menu import MenuPanel
 from orders import OrderPanel
 from inventory import InventoryView
 from reports import ReportsView
+from invoicing import InvoicingView
+from payroll import PayrollView
+from maintenance import MaintenanceView
+from hospitality import HospitalityView
 from ui_utils import (
     COLORS, FONTS, SIDEBAR_WIDTH,
     setup_ttk_theme, center_window,
@@ -45,7 +33,7 @@ from ui_utils import (
 
 
 class CafeteriaApp:
-    """Main application with sidebar navigation."""
+    """Main application with sidebar navigation and bilingual support."""
 
     def __init__(self):
         self.root = tk.Tk()
@@ -76,7 +64,7 @@ class CafeteriaApp:
 
         # Setup main window
         self.root.deiconify()
-        self.root.title("نظام إدارة الكافتيريا")
+        self.root.title(t("app_title"))
         self.root.configure(bg=COLORS["bg_main"])
 
         try:
@@ -111,28 +99,45 @@ class CafeteriaApp:
         logo_frame.pack_propagate(False)
 
         tk.Label(
-            logo_frame, text="كافتيريا",
+            logo_frame, text=t("cafeteria"),
             font=FONTS["sidebar_title"], bg=COLORS["accent"],
             fg=COLORS["text_light"]
         ).pack(expand=True)
 
+        # ---- Language toggle button ----
+        lang_btn = tk.Button(
+            self.sidebar, text=t("lang_toggle"),
+            font=FONTS["small_bold"], bg=COLORS["primary"],
+            fg=COLORS["text_light"], relief="flat", cursor="hand2",
+            bd=0, padx=10, pady=4, highlightthickness=0,
+            command=self._toggle_language
+        )
+        lang_btn.pack(fill="x", padx=15, pady=(8, 0))
+        lang_btn.bind("<Enter>", lambda e: lang_btn.config(bg=COLORS["primary_light"]))
+        lang_btn.bind("<Leave>", lambda e: lang_btn.config(bg=COLORS["primary"]))
+
         # ---- Divider ----
-        tk.Frame(self.sidebar, bg=COLORS["sidebar_hover"], height=1).pack(fill="x")
+        tk.Frame(self.sidebar, bg=COLORS["sidebar_hover"], height=1).pack(fill="x", pady=(8, 0))
 
         # ---- Navigation items ----
         nav_items = [
-            ("dashboard", "الرئيسية", self._show_dashboard),
-            ("pos", "نقطة البيع", self._show_pos),
+            ("dashboard", t("nav_dashboard"), self._show_dashboard),
+            ("pos", t("nav_pos"), self._show_pos),
         ]
 
         # Admin-only items
         if self.user["role"] == "admin":
-            nav_items.append(("inventory", "المخزون", self._show_inventory))
+            nav_items.append(("inventory", t("nav_inventory"), self._show_inventory))
 
-        nav_items.append(("reports", "التقارير", self._show_reports))
+        nav_items.append(("reports", t("nav_reports"), self._show_reports))
 
         if self.user["role"] == "admin":
-            nav_items.append(("users", "المستخدمين", self._show_users))
+            nav_items.append(("users", t("nav_users"), self._show_users))
+            # ERP modules (admin-only)
+            nav_items.append(("invoicing", t("nav_invoicing"), self._show_invoicing))
+            nav_items.append(("payroll", t("nav_payroll"), self._show_payroll))
+            nav_items.append(("maintenance", t("nav_maintenance"), self._show_maintenance))
+            nav_items.append(("hospitality", t("nav_hospitality"), self._show_hospitality))
 
         nav_frame = tk.Frame(self.sidebar, bg=COLORS["sidebar_bg"])
         nav_frame.pack(fill="x", pady=10)
@@ -165,7 +170,7 @@ class CafeteriaApp:
         tk.Frame(bottom, bg=COLORS["sidebar_hover"], height=1).pack(fill="x", padx=15, pady=(0, 10))
 
         # User info
-        role_text = "مدير النظام" if self.user["role"] == "admin" else "كاشير"
+        role_text = t("role_admin") if self.user["role"] == "admin" else t("role_cashier")
         tk.Label(
             bottom, text=self.user["full_name"],
             font=FONTS["body_bold"], bg=COLORS["sidebar_bg"],
@@ -180,7 +185,7 @@ class CafeteriaApp:
 
         # Logout button
         logout_btn = tk.Button(
-            bottom, text="تسجيل الخروج",
+            bottom, text=t("logout"),
             font=FONTS["small_bold"], bg=COLORS["danger"],
             fg=COLORS["text_light"], relief="flat", cursor="hand2",
             bd=0, padx=15, pady=5, highlightthickness=0,
@@ -189,6 +194,16 @@ class CafeteriaApp:
         logout_btn.pack(fill="x", padx=15, pady=(10, 0))
         logout_btn.bind("<Enter>", lambda e: logout_btn.config(bg="#c0392b"))
         logout_btn.bind("<Leave>", lambda e: logout_btn.config(bg=COLORS["danger"]))
+
+    def _toggle_language(self):
+        """Toggle language and rebuild the entire UI (user stays logged in)."""
+        toggle_lang()
+        self.root.title(t("app_title"))
+        # Destroy all children and rebuild
+        for widget in self.root.winfo_children():
+            widget.destroy()
+        self.nav_buttons.clear()
+        self._build_main_ui()
 
     def _update_nav_highlight(self, active_key):
         """Highlight the active navigation item."""
@@ -229,7 +244,7 @@ class CafeteriaApp:
 
         left_header = tk.Frame(left_outer, bg=COLORS["primary"])
         left_header.pack(fill="x")
-        tk.Label(left_header, text="الطاولات", font=FONTS["subtitle"],
+        tk.Label(left_header, text=t("tables_header"), font=FONTS["subtitle"],
                  bg=COLORS["primary"], fg=COLORS["text_light"], pady=6).pack()
 
         left_content = tk.Frame(left_outer, bg=COLORS["bg_card"],
@@ -246,7 +261,7 @@ class CafeteriaApp:
 
         center_header = tk.Frame(center_outer, bg=COLORS["primary"])
         center_header.pack(fill="x")
-        tk.Label(center_header, text="الطلب الحالي", font=FONTS["subtitle"],
+        tk.Label(center_header, text=t("current_order"), font=FONTS["subtitle"],
                  bg=COLORS["primary"], fg=COLORS["text_light"], pady=6).pack()
 
         center_content = tk.Frame(center_outer, bg=COLORS["bg_card"],
@@ -262,7 +277,7 @@ class CafeteriaApp:
 
         right_header = tk.Frame(right_outer, bg=COLORS["primary"])
         right_header.pack(fill="x")
-        tk.Label(right_header, text="المنيو", font=FONTS["subtitle"],
+        tk.Label(right_header, text=t("menu_header"), font=FONTS["subtitle"],
                  bg=COLORS["primary"], fg=COLORS["text_light"], pady=6).pack()
 
         right_content = tk.Frame(right_outer, bg=COLORS["bg_card"],
@@ -303,7 +318,7 @@ class CafeteriaApp:
         header = tk.Frame(users_frame, bg=COLORS["primary"])
         header.pack(fill="x")
         tk.Label(
-            header, text="إدارة المستخدمين",
+            header, text=t("users_header"),
             font=FONTS["header"], bg=COLORS["primary"], fg=COLORS["text_light"],
             pady=12
         ).pack()
@@ -321,7 +336,7 @@ class CafeteriaApp:
         form_header = tk.Frame(form_card, bg=COLORS["accent"], height=36)
         form_header.pack(fill="x")
         form_header.pack_propagate(False)
-        tk.Label(form_header, text="إضافة مستخدم جديد",
+        tk.Label(form_header, text=t("add_user_title"),
                  font=FONTS["body_bold"], bg=COLORS["accent"],
                  fg=COLORS["text_light"]).pack(expand=True)
 
@@ -332,13 +347,13 @@ class CafeteriaApp:
         row1 = tk.Frame(form, bg=COLORS["bg_card"])
         row1.pack(fill="x", pady=3)
 
-        tk.Label(row1, text="الاسم الكامل:", font=FONTS["body"],
+        tk.Label(row1, text=t("full_name"), font=FONTS["body"],
                  bg=COLORS["bg_card"], width=12, anchor="e").pack(side="left")
         name_entry = tk.Entry(row1, font=FONTS["body"], width=25,
                               bg=COLORS["bg_input"], relief="solid", bd=1)
         name_entry.pack(side="left", padx=8, ipady=4)
 
-        tk.Label(row1, text="اسم المستخدم:", font=FONTS["body"],
+        tk.Label(row1, text=t("username_label"), font=FONTS["body"],
                  bg=COLORS["bg_card"], width=12, anchor="e").pack(side="left", padx=(20, 0))
         user_entry = tk.Entry(row1, font=FONTS["body"], width=25,
                               bg=COLORS["bg_input"], relief="solid", bd=1)
@@ -348,20 +363,20 @@ class CafeteriaApp:
         row2 = tk.Frame(form, bg=COLORS["bg_card"])
         row2.pack(fill="x", pady=3)
 
-        tk.Label(row2, text="كلمة المرور:", font=FONTS["body"],
+        tk.Label(row2, text=t("password_label"), font=FONTS["body"],
                  bg=COLORS["bg_card"], width=12, anchor="e").pack(side="left")
         pass_entry = tk.Entry(row2, font=FONTS["body"], width=25, show="*",
                               bg=COLORS["bg_input"], relief="solid", bd=1)
         pass_entry.pack(side="left", padx=8, ipady=4)
 
-        tk.Label(row2, text="الدور:", font=FONTS["body"],
+        tk.Label(row2, text=t("role_label"), font=FONTS["body"],
                  bg=COLORS["bg_card"], width=12, anchor="e").pack(side="left", padx=(20, 0))
         role_var = tk.StringVar(value="cashier")
         role_frame = tk.Frame(row2, bg=COLORS["bg_card"])
         role_frame.pack(side="left", padx=8)
-        tk.Radiobutton(role_frame, text="كاشير", variable=role_var, value="cashier",
+        tk.Radiobutton(role_frame, text=t("role_cashier_short"), variable=role_var, value="cashier",
                        font=FONTS["body"], bg=COLORS["bg_card"]).pack(side="left", padx=5)
-        tk.Radiobutton(role_frame, text="أدمن", variable=role_var, value="admin",
+        tk.Radiobutton(role_frame, text=t("role_admin_short"), variable=role_var, value="admin",
                        font=FONTS["body"], bg=COLORS["bg_card"]).pack(side="left", padx=5)
 
         def save_user():
@@ -371,11 +386,11 @@ class CafeteriaApp:
             role = role_var.get()
 
             if not all([full_name, username, password]):
-                show_error("خطأ", "يرجى ملء جميع الحقول")
+                show_error(t("error"), t("fill_all_fields"))
                 return
 
             if len(password) < 4:
-                show_error("خطأ", "كلمة المرور يجب أن تكون 4 أحرف على الأقل")
+                show_error(t("error"), t("password_min_length"))
                 return
 
             try:
@@ -383,17 +398,17 @@ class CafeteriaApp:
                     "INSERT INTO users (username, password, role, full_name) VALUES (?, ?, ?, ?)",
                     (username, hash_password(password), role, full_name)
                 )
-                show_info("نجاح", f"تم إضافة المستخدم {full_name} بنجاح!")
+                show_info(t("success"), t("user_added", name=full_name))
                 name_entry.delete(0, tk.END)
                 user_entry.delete(0, tk.END)
                 pass_entry.delete(0, tk.END)
                 _refresh_users()
             except Exception:
-                show_error("خطأ", "اسم المستخدم موجود بالفعل!")
+                show_error(t("error"), t("username_exists"))
 
         btn_frame = tk.Frame(form, bg=COLORS["bg_card"])
         btn_frame.pack(fill="x", pady=8)
-        create_styled_button(btn_frame, "إضافة المستخدم", save_user,
+        create_styled_button(btn_frame, t("add_user_btn"), save_user,
                              color="success", width=18).pack()
 
         # -- Users list --
@@ -405,7 +420,7 @@ class CafeteriaApp:
         list_header = tk.Frame(list_card, bg=COLORS["info"], height=36)
         list_header.pack(fill="x")
         list_header.pack_propagate(False)
-        tk.Label(list_header, text="المستخدمين المسجلين",
+        tk.Label(list_header, text=t("registered_users"),
                  font=FONTS["body_bold"], bg=COLORS["info"],
                  fg=COLORS["text_light"]).pack(expand=True)
 
@@ -415,11 +430,11 @@ class CafeteriaApp:
             list_card, columns=columns, show="headings",
             height=10, selectmode="browse"
         )
-        users_tree.heading("id", text="#")
-        users_tree.heading("name", text="الاسم")
-        users_tree.heading("username", text="المستخدم")
-        users_tree.heading("role", text="الدور")
-        users_tree.heading("created", text="تاريخ الإنشاء")
+        users_tree.heading("id", text=t("col_id"))
+        users_tree.heading("name", text=t("col_name"))
+        users_tree.heading("username", text=t("col_username"))
+        users_tree.heading("role", text=t("col_role"))
+        users_tree.heading("created", text=t("col_created"))
 
         users_tree.column("id", width=40, anchor="center")
         users_tree.column("name", width=150, anchor="center")
@@ -437,13 +452,49 @@ class CafeteriaApp:
                 fetch=True
             )
             for u in users:
-                role_text = "مدير" if u["role"] == "admin" else "كاشير"
+                role_text = t("role_admin_short") if u["role"] == "admin" else t("role_cashier_short")
                 users_tree.insert("", "end", values=(
                     u["id"], u["full_name"], u["username"],
                     role_text, u["created_at"] or "-"
                 ))
 
         _refresh_users()
+
+    # ==================================================
+    #  ERP Module Views (admin-only)
+    # ==================================================
+
+    def _show_invoicing(self):
+        """Show the Invoicing module."""
+        self._clear_content()
+        self._update_nav_highlight("invoicing")
+        frame = tk.Frame(self.content_area, bg=COLORS["bg_main"])
+        frame.pack(fill="both", expand=True)
+        InvoicingView(frame, self.user["id"])
+
+    def _show_payroll(self):
+        """Show the Payroll module."""
+        self._clear_content()
+        self._update_nav_highlight("payroll")
+        frame = tk.Frame(self.content_area, bg=COLORS["bg_main"])
+        frame.pack(fill="both", expand=True)
+        PayrollView(frame, self.user["id"])
+
+    def _show_maintenance(self):
+        """Show the Maintenance module."""
+        self._clear_content()
+        self._update_nav_highlight("maintenance")
+        frame = tk.Frame(self.content_area, bg=COLORS["bg_main"])
+        frame.pack(fill="both", expand=True)
+        MaintenanceView(frame, self.user["id"])
+
+    def _show_hospitality(self):
+        """Show the Hospitality module."""
+        self._clear_content()
+        self._update_nav_highlight("hospitality")
+        frame = tk.Frame(self.content_area, bg=COLORS["bg_main"])
+        frame.pack(fill="both", expand=True)
+        HospitalityView(frame, self.user["id"])
 
     # ==================================================
     #  POS Event Handlers
@@ -471,7 +522,7 @@ class CafeteriaApp:
 
     def _logout(self):
         """Log out and return to login screen."""
-        if ask_confirm("تسجيل الخروج", "هل تريد تسجيل الخروج؟"):
+        if ask_confirm(t("logout_title"), t("logout_confirm")):
             for widget in self.root.winfo_children():
                 widget.destroy()
             self.root.withdraw()
@@ -482,7 +533,7 @@ class CafeteriaApp:
 
     def _on_closing(self):
         """Handle window close."""
-        if ask_confirm("إغلاق", "هل تريد إغلاق النظام؟"):
+        if ask_confirm(t("close_title"), t("close_confirm")):
             self.root.quit()
             self.root.destroy()
 
