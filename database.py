@@ -1,18 +1,21 @@
 """
 ==============================================
-  Database Layer - Enhanced with Context Managers
+  Database Layer - Enhanced with ERP Tables
 ==============================================
 ARCHITECTURE CHANGES:
 - Context manager (get_db) for safe connection handling
 - Automatic commit/rollback with transaction support
-- Input validation helpers for business rules
+- Input validation helpers returning translation keys
 - All queries use parameterized statements (SQL injection safe)
 - Foreign keys enforced via PRAGMA
+- NEW: 8 ERP tables (invoices, employees, maintenance, hospitality)
+- NEW: name_en column on menu for bilingual display
 """
 
 import sqlite3
 import hashlib
 import os
+import re
 from contextlib import contextmanager
 from datetime import datetime
 
@@ -33,11 +36,6 @@ def get_db():
     """
     Context manager for safe database access.
     Automatically commits on success, rolls back on error, and closes connection.
-
-    Usage:
-        with get_db() as conn:
-            cursor = conn.cursor()
-            cursor.execute("SELECT ...")
     """
     conn = get_connection()
     try:
@@ -56,46 +54,74 @@ def hash_password(password):
 
 
 # ==================================================
-#  Input Validation Helpers
+#  Input Validation Helpers (return translation keys)
 # ==================================================
 
 def validate_price(price_text):
     """
-    Validate a price string. Returns (True, float_value) or (False, error_message).
+    Validate a price string. Returns (True, float_value) or (False, translation_key).
     Ensures price is a positive number.
     """
     try:
         price = float(price_text)
         if price <= 0:
-            return False, "السعر يجب أن يكون أكبر من صفر"
+            return False, "price_positive"
         return True, price
     except (ValueError, TypeError):
-        return False, "السعر يجب أن يكون رقماً صحيحاً"
+        return False, "price_invalid"
 
 
 def validate_quantity(qty_text):
     """
-    Validate a quantity string. Returns (True, int_value) or (False, error_message).
+    Validate a quantity string. Returns (True, int_value) or (False, translation_key).
     Ensures quantity is a positive integer.
     """
     try:
         qty = int(qty_text)
         if qty <= 0:
-            return False, "الكمية يجب أن تكون أكبر من صفر"
+            return False, "qty_positive"
         return True, qty
     except (ValueError, TypeError):
-        return False, "الكمية يجب أن تكون رقماً صحيحاً"
+        return False, "qty_invalid"
 
 
 def validate_not_empty(**fields):
     """
     Validate that all named fields are non-empty strings.
-    Returns (True, None) or (False, error_message).
+    Returns (True, None) or (False, translation_key).
     """
     for name, value in fields.items():
         if not value or not str(value).strip():
-            return False, f"حقل {name} مطلوب"
+            return False, "field_required"
     return True, None
+
+
+def validate_date(date_text):
+    """
+    Validate a date string in YYYY-MM-DD format.
+    Returns (True, date_text) or (False, translation_key).
+    """
+    if not date_text or not re.match(r'^\d{4}-\d{2}-\d{2}$', str(date_text).strip()):
+        return False, "date_invalid"
+    try:
+        datetime.strptime(str(date_text).strip(), "%Y-%m-%d")
+        return True, str(date_text).strip()
+    except ValueError:
+        return False, "date_invalid"
+
+
+def validate_currency(amount_text):
+    """
+    Validate a currency/amount string (non-negative number).
+    Returns (True, float_value) or (False, translation_key).
+    """
+    try:
+        amount = float(amount_text)
+        if amount < 0:
+            return False, "currency_invalid"
+        return True, amount
+    except (ValueError, TypeError):
+        return False, "currency_invalid"
 
 
 # ==================================================
@@ -138,11 +164,12 @@ def initialize_database():
             )
         """)
 
-        # ====== Menu Items ======
+        # ====== Menu Items (with name_en for bilingual) ======
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS menu (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
+                name_en TEXT DEFAULT '',
                 category_id INTEGER NOT NULL,
                 price REAL NOT NULL,
                 is_available INTEGER DEFAULT 1,
@@ -150,6 +177,12 @@ def initialize_database():
                 FOREIGN KEY (category_id) REFERENCES categories(id)
             )
         """)
+
+        # Add name_en column if migrating from old schema
+        try:
+            cursor.execute("SELECT name_en FROM menu LIMIT 1")
+        except sqlite3.OperationalError:
+            cursor.execute("ALTER TABLE menu ADD COLUMN name_en TEXT DEFAULT ''")
 
         # ====== Orders ======
         cursor.execute("""
@@ -192,6 +225,146 @@ def initialize_database():
             )
         """)
 
+        # ==================================================
+        #  NEW ERP Tables
+        # ==================================================
+
+        # ====== Invoices ======
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS invoices (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                trader_name TEXT NOT NULL,
+                goods_category TEXT DEFAULT '',
+                total_amount REAL NOT NULL DEFAULT 0,
+                amount_paid REAL NOT NULL DEFAULT 0,
+                balance_due REAL NOT NULL DEFAULT 0,
+                due_date TEXT,
+                status TEXT DEFAULT 'unpaid' CHECK(status IN ('unpaid', 'partially_paid', 'fully_paid', 'overdue')),
+                notes TEXT DEFAULT '',
+                created_by INTEGER,
+                created_at TEXT DEFAULT (datetime('now', 'localtime')),
+                updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+                FOREIGN KEY (created_by) REFERENCES users(id)
+            )
+        """)
+
+        # ====== Invoice Items ======
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS invoice_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                invoice_id INTEGER NOT NULL,
+                description TEXT NOT NULL,
+                quantity REAL NOT NULL DEFAULT 1,
+                unit_cost REAL NOT NULL DEFAULT 0,
+                subtotal REAL NOT NULL DEFAULT 0,
+                FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE CASCADE
+            )
+        """)
+
+        # ====== Invoice Payments ======
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS invoice_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                invoice_id INTEGER NOT NULL,
+                amount REAL NOT NULL,
+                payment_date TEXT DEFAULT (datetime('now', 'localtime')),
+                notes TEXT DEFAULT '',
+                recorded_by INTEGER,
+                FOREIGN KEY (invoice_id) REFERENCES invoices(id),
+                FOREIGN KEY (recorded_by) REFERENCES users(id)
+            )
+        """)
+
+        # ====== Employees ======
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS employees (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                role TEXT DEFAULT '',
+                base_salary REAL NOT NULL DEFAULT 0,
+                payment_cycle TEXT DEFAULT 'monthly' CHECK(payment_cycle IN ('daily', 'weekly', 'monthly')),
+                is_active INTEGER DEFAULT 1,
+                created_at TEXT DEFAULT (datetime('now', 'localtime'))
+            )
+        """)
+
+        # ====== Salary Payments ======
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS salary_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL,
+                amount REAL NOT NULL,
+                period_start TEXT,
+                period_end TEXT,
+                payment_date TEXT DEFAULT (datetime('now', 'localtime')),
+                notes TEXT DEFAULT '',
+                recorded_by INTEGER,
+                FOREIGN KEY (employee_id) REFERENCES employees(id),
+                FOREIGN KEY (recorded_by) REFERENCES users(id)
+            )
+        """)
+
+        # ====== Maintenance Tickets ======
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS maintenance_tickets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                description TEXT DEFAULT '',
+                priority TEXT DEFAULT 'medium' CHECK(priority IN ('low', 'medium', 'high', 'critical')),
+                cost REAL DEFAULT 0,
+                status TEXT DEFAULT 'open' CHECK(status IN ('open', 'in_progress', 'resolved', 'closed')),
+                created_by INTEGER,
+                created_at TEXT DEFAULT (datetime('now', 'localtime')),
+                resolved_at TEXT,
+                FOREIGN KEY (created_by) REFERENCES users(id)
+            )
+        """)
+
+        # ====== Guest Meals ======
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS guest_meals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guest_name TEXT NOT NULL,
+                meal_type TEXT DEFAULT 'lunch' CHECK(meal_type IN ('breakfast', 'lunch', 'dinner', 'snack')),
+                cost REAL DEFAULT 0,
+                meal_date TEXT,
+                notes TEXT DEFAULT '',
+                recorded_by INTEGER,
+                created_at TEXT DEFAULT (datetime('now', 'localtime')),
+                FOREIGN KEY (recorded_by) REFERENCES users(id)
+            )
+        """)
+
+        # ====== Worker Meal Plans ======
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS worker_meal_plans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                worker_name TEXT NOT NULL,
+                plan_type TEXT DEFAULT 'daily' CHECK(plan_type IN ('daily', 'weekly', 'monthly')),
+                daily_allocation REAL DEFAULT 0,
+                start_date TEXT,
+                end_date TEXT,
+                is_active INTEGER DEFAULT 1,
+                total_cost REAL DEFAULT 0,
+                created_at TEXT DEFAULT (datetime('now', 'localtime'))
+            )
+        """)
+
+        # ====== Worker Meal Log ======
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS worker_meal_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                plan_id INTEGER NOT NULL,
+                meal_type TEXT DEFAULT 'lunch' CHECK(meal_type IN ('breakfast', 'lunch', 'dinner', 'snack')),
+                cost REAL DEFAULT 0,
+                meal_date TEXT,
+                recorded_by INTEGER,
+                created_at TEXT DEFAULT (datetime('now', 'localtime')),
+                FOREIGN KEY (plan_id) REFERENCES worker_meal_plans(id),
+                FOREIGN KEY (recorded_by) REFERENCES users(id)
+            )
+        """)
+
         # Seed initial data
         _seed_data(conn)
 
@@ -230,58 +403,60 @@ def _seed_data(conn):
             "INSERT INTO categories (name, name_ar) VALUES (?, ?)", categories
         )
 
+        # (Arabic name, English name, category_id, price)
         sample_items = [
             # مشروبات (Drinks)
-            ("هوت شوكلت", 1, 10000),
-            ("ميلو", 1, 5000),
-            ("كابتشينو", 1, 5000),
-            ("كافه لاتيه", 1, 5000),
-            ("اسبريسو", 1, 3000),
-            ("امريكانو", 1, 3000),
-            ("نيسكافه", 1, 4000),
-            ("قهوة تركية", 1, 4000),
-            ("قهوة فرنسية", 1, 4000),
-            ("شاي ", 1, 4000),
-            ("زهورات ", 1, 4000),
-            ("متة ", 1, 7000),
-            ("شاي اخضر ", 1, 4000),
-            ("كمون و ليمون", 1, 4000),
-            ("3in1", 1, 4000),
-            ("2in1", 1, 4000),
-            ("سحلب", 1, 4000),
-            ("عصير منغا", 1, 12000),
-            ("عصير توت", 1, 12000),
-            ("عصير فريز", 1, 12000),
-            ("عصير برتقال و جزر", 1, 12000),
-            ("عصير برتقال", 1, 12000),
-            ("عصير اناناس", 1, 12000),
-            ("عصير جزر", 1, 12000),
-            ("عصير رمان", 1, 12000),
-            ("كوكتيل فواكه", 1, 18000),
-            ("كوكتيل موز حليب فريز", 1, 18000),
-            ("كوكتيل موز حليب شوكلا", 1, 20000),
-            ("كوكتيل موز حليب عسل", 1, 18000),
+            ("هوت شوكلت", "Hot Chocolate", 1, 10000),
+            ("ميلو", "Milo", 1, 5000),
+            ("كابتشينو", "Cappuccino", 1, 5000),
+            ("كافه لاتيه", "Cafe Latte", 1, 5000),
+            ("اسبريسو", "Espresso", 1, 3000),
+            ("امريكانو", "Americano", 1, 3000),
+            ("نيسكافه", "Nescafe", 1, 4000),
+            ("قهوة تركية", "Turkish Coffee", 1, 4000),
+            ("قهوة فرنسية", "French Coffee", 1, 4000),
+            ("شاي", "Tea", 1, 4000),
+            ("زهورات", "Herbal Tea", 1, 4000),
+            ("متة", "Mate", 1, 7000),
+            ("شاي اخضر", "Green Tea", 1, 4000),
+            ("كمون و ليمون", "Cumin & Lemon", 1, 4000),
+            ("3in1", "3in1", 1, 4000),
+            ("2in1", "2in1", 1, 4000),
+            ("سحلب", "Sahlab", 1, 4000),
+            ("عصير منغا", "Mango Juice", 1, 12000),
+            ("عصير توت", "Berry Juice", 1, 12000),
+            ("عصير فريز", "Strawberry Juice", 1, 12000),
+            ("عصير برتقال و جزر", "Orange & Carrot Juice", 1, 12000),
+            ("عصير برتقال", "Orange Juice", 1, 12000),
+            ("عصير اناناس", "Pineapple Juice", 1, 12000),
+            ("عصير جزر", "Carrot Juice", 1, 12000),
+            ("عصير رمان", "Pomegranate Juice", 1, 12000),
+            ("كوكتيل فواكه", "Fruit Cocktail", 1, 18000),
+            ("كوكتيل موز حليب فريز", "Banana Milk Strawberry", 1, 18000),
+            ("كوكتيل موز حليب شوكلا", "Banana Milk Chocolate", 1, 20000),
+            ("كوكتيل موز حليب عسل", "Banana Milk Honey", 1, 18000),
 
             # وجبات (Meals)
-            ("شاورما لحم", 2, 20.0),
-            ("شاورما دجاج", 2, 18.0),
-            ("برجر كلاسيك", 2, 25.0),
-            ("برجر دبل", 2, 35.0),
-            ("بيتزا صغيرة", 2, 30.0),
-            ("بيتزا كبيرة", 2, 45.0),
-            ("سندويش فلافل", 2, 12.0),
-            ("سندويش كبدة", 2, 15.0),
-            # معجنات 
-            ("كنافة", 3, 15.0),
-            ("بسبوسة", 3, 10.0),
-            ("كيك شوكولاتة", 3, 18.0),
-            ("آيس كريم", 3, 8.0),
-            ("كريم كراميل", 3, 12.0),
+            ("شاورما لحم", "Beef Shawarma", 2, 20.0),
+            ("شاورما دجاج", "Chicken Shawarma", 2, 18.0),
+            ("برجر كلاسيك", "Classic Burger", 2, 25.0),
+            ("برجر دبل", "Double Burger", 2, 35.0),
+            ("بيتزا صغيرة", "Small Pizza", 2, 30.0),
+            ("بيتزا كبيرة", "Large Pizza", 2, 45.0),
+            ("سندويش فلافل", "Falafel Sandwich", 2, 12.0),
+            ("سندويش كبدة", "Liver Sandwich", 2, 15.0),
+
+            # معجنات (Desserts)
+            ("كنافة", "Kunafa", 3, 15.0),
+            ("بسبوسة", "Basbousa", 3, 10.0),
+            ("كيك شوكولاتة", "Chocolate Cake", 3, 18.0),
+            ("آيس كريم", "Ice Cream", 3, 8.0),
+            ("كريم كراميل", "Creme Caramel", 3, 12.0),
         ]
-        for name, cat_id, price in sample_items:
+        for name, name_en, cat_id, price in sample_items:
             cursor.execute(
-                "INSERT INTO menu (name, category_id, price) VALUES (?, ?, ?)",
-                (name, cat_id, price)
+                "INSERT INTO menu (name, name_en, category_id, price) VALUES (?, ?, ?, ?)",
+                (name, name_en, cat_id, price)
             )
 
         # Default inventory (50 units each)
@@ -318,4 +493,4 @@ def execute_query(query, params=(), fetch=False, fetchone=False):
 # ====== CLI test ======
 if __name__ == "__main__":
     initialize_database()
-    print("تم إنشاء قاعدة البيانات بنجاح!")
+    print("Database initialized successfully!")
