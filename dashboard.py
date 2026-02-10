@@ -16,12 +16,14 @@ from ui_utils import (
 
 
 class DashboardView:
-    """Daily summary dashboard with ERP KPI cards."""
+    """Daily summary dashboard with ERP KPI cards, notifications, and auto-refresh."""
 
     def __init__(self, parent):
         self.parent = parent
+        self._auto_refresh_id = None
         self._build_ui()
         self.refresh()
+        self._schedule_auto_refresh()
 
     def _build_ui(self):
         """Build the dashboard layout."""
@@ -140,7 +142,7 @@ class DashboardView:
         recent_frame = tk.Frame(self.main_frame, bg=COLORS["bg_card"],
                                 highlightbackground=COLORS["border_light"],
                                 highlightthickness=1)
-        recent_frame.pack(fill="x", padx=20, pady=(0, 15))
+        recent_frame.pack(fill="x", padx=20, pady=(0, 5))
 
         columns = ("id", "table", "items", "total", "status", "time")
         self.recent_tree = ttk.Treeview(
@@ -172,6 +174,15 @@ class DashboardView:
         self.recent_tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
+        # ====== Notification bar ======
+        self.notification_frame = tk.Frame(self.main_frame, bg=COLORS["warning_dark"])
+        # Initially hidden - will pack when alerts exist
+        self.notification_label = tk.Label(
+            self.notification_frame, text="", font=FONTS["body_bold"],
+            bg=COLORS["warning_dark"], fg=COLORS["text_light"], pady=8
+        )
+        self.notification_label.pack(fill="x", padx=20)
+
     def refresh(self):
         """Refresh all dashboard data."""
         self._load_stats()
@@ -179,6 +190,7 @@ class DashboardView:
         self._load_top_items()
         self._load_low_stock()
         self._load_recent_orders()
+        self._update_notifications()
 
     def _load_stats(self):
         """Load today's summary statistics."""
@@ -402,7 +414,62 @@ class DashboardView:
                 time_part
             ), tags=(tag,))
 
+    def _update_notifications(self):
+        """Update notification bar with low stock and overdue invoice alerts."""
+        alerts = []
+
+        # Low stock count
+        try:
+            low = execute_query(
+                """SELECT COUNT(*) as count FROM inventory i
+                   JOIN menu m ON i.menu_item_id = m.id
+                   WHERE m.is_available = 1 AND i.quantity <= i.min_quantity""",
+                fetchone=True
+            )
+            low_count = low["count"] if low else 0
+            if low_count > 0:
+                alerts.append(t("notification_low_stock", count=low_count))
+        except Exception:
+            pass
+
+        # Overdue invoices count
+        try:
+            overdue = execute_query(
+                "SELECT COUNT(*) as count FROM invoices WHERE status='overdue'",
+                fetchone=True
+            )
+            overdue_count = overdue["count"] if overdue else 0
+            if overdue_count > 0:
+                alerts.append(t("notification_overdue", count=overdue_count))
+        except Exception:
+            pass
+
+        if alerts:
+            self.notification_label.config(text=" | ".join(alerts))
+            self.notification_frame.pack(fill="x", padx=20, pady=(5, 15))
+        else:
+            self.notification_frame.pack_forget()
+
+    def _schedule_auto_refresh(self):
+        """Schedule auto-refresh every 60 seconds."""
+        self._auto_refresh_id = self.parent.after(60000, self._auto_refresh_tick)
+
+    def _auto_refresh_tick(self):
+        """Auto-refresh tick — refreshes data and reschedules."""
+        try:
+            self.refresh()
+            self._auto_refresh_id = self.parent.after(60000, self._auto_refresh_tick)
+        except tk.TclError:
+            # Widget was destroyed, stop refreshing
+            pass
+
     def destroy(self):
-        """Clean up dashboard widgets."""
+        """Clean up dashboard widgets and cancel pending auto-refresh."""
+        if self._auto_refresh_id is not None:
+            try:
+                self.parent.after_cancel(self._auto_refresh_id)
+            except (tk.TclError, ValueError):
+                pass
+            self._auto_refresh_id = None
         if self.canvas:
             self.canvas.destroy()
