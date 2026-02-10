@@ -12,6 +12,7 @@ ARCHITECTURE CHANGE:
 
 import tkinter as tk
 from tkinter import ttk, messagebox
+from i18n import t, text_anchor as _text_anchor, text_side as _text_side
 
 
 # ====== Modern Color Palette ======
@@ -371,3 +372,17 @@ def center_window(window, width, height):
     x = (screen_w - width) // 2
     y = (screen_h - height) // 2
     window.geometry(f"{width}x{height}+{x}+{y}")
+
+
+# ==================================================
+#  Bidi Layout Helpers
+# ==================================================
+
+def get_text_anchor():
+    """Get text anchor based on current language direction."""
+    return _text_anchor()
+
+
+def get_layout_side():
+    """Get pack side for text elements based on current language."""
+    return _text_side()
